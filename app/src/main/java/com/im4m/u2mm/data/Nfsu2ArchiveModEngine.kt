@@ -10,10 +10,12 @@ import java.io.RandomAccessFile
  * The ISO and the live game overlay are never written by this engine.
  */
 class Nfsu2ArchiveModEngine(
-    private val isoFile: File,
+    private val openIso: () -> RandomAccessFile,
     private val gameDirectory: File,
     private val workDirectory: File
 ) {
+    constructor(isoFile: File, gameDirectory: File, workDirectory: File) :
+        this({ RandomAccessFile(isoFile, "r") }, gameDirectory, workDirectory)
     data class PatchResult(
         val discPath: String,
         val archiveName: String,
@@ -26,7 +28,8 @@ class Nfsu2ArchiveModEngine(
         discPath: String,
         replacements: List<SameLengthArchivePatcher.Replacement>
     ): PatchResult {
-        if (!isoFile.isFile || !isoFile.canRead()) throw IOException("ISO game tidak bisa dibaca")
+        try { openIso().use { if (it.length() <= 0L) throw IOException("ISO game kosong") } }
+        catch (error: Exception) { if (error is IOException) throw error else throw IOException("ISO game tidak bisa dibaca", error) }
         if (!gameDirectory.isDirectory) throw IOException("Folder Underground2 belum dipilih")
         if (replacements.isEmpty()) throw IOException("Tidak ada perubahan yang diminta")
 
@@ -39,7 +42,7 @@ class Nfsu2ArchiveModEngine(
             throw IOException("Tidak bisa membuat folder kerja")
         }
 
-        val reader = XdvdfsReader(isoFile)
+        val reader = XdvdfsReader(openIso)
         val zdirEntry = reader.findFile("NFSUNDER/ZDIR.BIN")
         val zdirFile = File(workDirectory, "ZDIR.BIN")
         copyIsoRange(zdirEntry.offset, zdirEntry.size, zdirFile)
@@ -86,7 +89,7 @@ class Nfsu2ArchiveModEngine(
         }
         val temp = File(destination.parentFile, destination.name + ".tmp")
         try {
-            RandomAccessFile(isoFile, "r").use { input ->
+            openIso().use { input ->
                 if (offset > input.length() || length > input.length() - offset) {
                     throw IOException("Data yang diminta berada di luar ISO")
                 }
