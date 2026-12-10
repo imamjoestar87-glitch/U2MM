@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
                         prefs.edit().putString("game_folder", uri.toString()).apply()
                     } catch (_: Exception) {
                         gameFolder = null
+                        prefs.edit().remove("game_folder").apply()
                     }
                 }
             }
@@ -178,7 +179,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val supported = remember(mods) {
+            val supported = remember(mods, installer) {
                 mods.filter { installer?.supports(File(library, it.directoryName)) == true }
                     .map { it.id }.toSet()
             }
