@@ -8,7 +8,8 @@ import java.io.RandomAccessFile
  * Read-only reader for the XDVDFS filesystem used by Xbox ISO images.
  * All offsets returned by this class are absolute byte offsets in the ISO.
  */
-class XdvdfsReader(private val iso: File) {
+class XdvdfsReader(private val openIso: () -> RandomAccessFile) {
+    constructor(iso: File) : this({ RandomAccessFile(iso, "r") })
     data class DiscEntry(
         val path: String,
         val offset: Long,
@@ -31,7 +32,7 @@ class XdvdfsReader(private val iso: File) {
     }
 
     @Throws(IOException::class)
-    fun readLayout(): DiscLayout = RandomAccessFile(iso, "r").use { file ->
+    fun readLayout(): DiscLayout = openIso().use { file ->
         val length = file.length()
         for (base in PARTITIONS) {
             val descriptorOffset = base + 32L * SECTOR_SIZE
@@ -56,7 +57,7 @@ class XdvdfsReader(private val iso: File) {
     }
 
     @Throws(IOException::class)
-    fun listEntries(): List<DiscEntry> = RandomAccessFile(iso, "r").use { file ->
+    fun listEntries(): List<DiscEntry> = openIso().use { file ->
         val layout = readLayout()
         val result = ArrayList<DiscEntry>()
         val visitedDirectories = HashSet<String>()
