@@ -88,16 +88,23 @@ class MainActivity : ComponentActivity() {
         val importer = ZipImporter(this)
         val analyzer = ModAnalyzer(this)
         val library = File(filesDir, "mods")
-        // path tetap yang dibaca game
-        val gameDir = File(Environment.getExternalStorageDirectory(), "Underground2")
-        val installer = ModInstaller(gameDir)
-        val controller = ModController(
-            gameDir, library, repository::getMods, repository::setEnabled, repository::deleteMod
-        )
-
         setContent {
             var gameFolder by remember {
                 mutableStateOf(prefs.getString("game_folder", null))
+            }
+
+            val resolvedGameDir = remember(gameFolder) {
+                gameFolder?.let { saved ->
+                    runCatching { GameDirectoryResolver.resolve(Uri.parse(saved)) }.getOrNull()
+                }
+            }
+            val installer = remember(resolvedGameDir) {
+                resolvedGameDir?.let { ModInstaller(it) }
+            }
+            val controller = remember(resolvedGameDir) {
+                resolvedGameDir?.let {
+                    ModController(it, library, repository::getMods, repository::setEnabled, repository::deleteMod)
+                }
             }
 
             val scope = rememberCoroutineScope()
@@ -107,6 +114,7 @@ class MainActivity : ComponentActivity() {
             ) { uri ->
                 if (uri != null) {
                     try {
+                        GameDirectoryResolver.resolve(uri)
                         contentResolver.takePersistableUriPermission(
                             uri,
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -114,7 +122,7 @@ class MainActivity : ComponentActivity() {
                         )
                         gameFolder = uri.toString()
                         prefs.edit().putString("game_folder", uri.toString()).apply()
-                    } catch (_: SecurityException) {
+                    } catch (_: Exception) {
                         gameFolder = null
                     }
                 }
@@ -142,7 +150,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 importReport(
                                     report,
-                                    installer.supports(File(library, mod.directoryName))
+                                    installer?.supports(File(library, mod.directoryName)) == true
                                 )
                             }
                             mods = repository.getMods()
@@ -171,7 +179,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val supported = remember(mods) {
-                mods.filter { installer.supports(File(library, it.directoryName)) }
+                mods.filter { installer?.supports(File(library, it.directoryName)) == true }
                     .map { it.id }.toSet()
             }
 
@@ -190,14 +198,20 @@ class MainActivity : ComponentActivity() {
                         if (!storageAllowed) {
                             message = "Izinkan akses file dulu di tab Home."
                         } else {
-                            change { controller.setEnabled(mod, enabled) }
+                            change {
+                                controller?.setEnabled(mod, enabled)
+                                    ?: throw java.io.IOException("Pilih folder Underground2 terlebih dahulu.")
+                            }
                         }
                     },
                     onDeleteMod = { mod ->
                         if (mod.enabled && !storageAllowed) {
                             message = "Izinkan akses file dulu supaya mod bisa dilepas dari game."
                         } else {
-                            change { controller.delete(mod) }
+                            change {
+                                controller?.delete(mod)
+                                    ?: throw java.io.IOException("Pilih folder Underground2 terlebih dahulu.")
+                            }
                         }
                     },
                     supported = supported,
