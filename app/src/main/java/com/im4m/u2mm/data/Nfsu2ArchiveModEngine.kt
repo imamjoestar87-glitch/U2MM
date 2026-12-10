@@ -6,7 +6,8 @@ import java.io.RandomAccessFile
 
 /**
  * Bridges the read-only Xbox ISO reader, NFSU2 ZDIR index and safe archive patcher.
- * Output is written only to Underground2/mods/NFSUNDER; the ISO is always read-only.
+ * Output is staged in the app work directory under generated-mod/NFSUNDER.
+ * The ISO and the live game overlay are never written by this engine.
  */
 class Nfsu2ArchiveModEngine(
     private val isoFile: File,
@@ -58,13 +59,13 @@ class Nfsu2ArchiveModEngine(
         val sourceCopy = File(workDirectory, "source-$archiveName")
         copyIsoRange(archiveEntry.offset, archiveEntry.size, sourceCopy)
 
-        val outputDirectory = File(gameDirectory, "mods/NFSUNDER")
+        val outputDirectory = File(workDirectory, "generated-mod/NFSUNDER")
         if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
             throw IOException("Tidak bisa membuat folder overlay NFSUNDER")
         }
         val output = File(outputDirectory, archiveName)
         if (output.exists()) {
-            throw IOException("$archiveName sudah ada di overlay. Hapus atau cadangkan dulu sebelum membuat ulang.")
+            throw IOException("$archiveName sudah ada di staging. Pindahkan atau hapus hasil sebelumnya terlebih dahulu.")
         }
 
         val result = SameLengthArchivePatcher().patch(
