@@ -34,6 +34,9 @@ class SameLengthArchivePatcher {
         if (sourceArchive.canonicalFile == outputArchive.canonicalFile) {
             throw IOException("Arsip sumber tidak boleh ditimpa")
         }
+        if (outputArchive.exists()) {
+            throw IOException("File output sudah ada; tidak akan menimpa file yang ada")
+        }
         if (targetOffset < 0L || targetLength <= 0L ||
             targetOffset > sourceArchive.length() ||
             targetLength > sourceArchive.length() - targetOffset) {
@@ -84,9 +87,6 @@ class SameLengthArchivePatcher {
                 output.fd.sync()
             }
 
-            if (outputArchive.exists() && !outputArchive.delete()) {
-                throw IOException("Tidak bisa mengganti arsip output")
-            }
             if (!temp.renameTo(outputArchive)) throw IOException("Gagal memindahkan arsip hasil")
             return Result(outputArchive, totalReplacements)
         } catch (error: Exception) {
