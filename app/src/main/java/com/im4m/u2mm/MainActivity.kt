@@ -394,13 +394,6 @@ fun HomeScreen(
                 OverviewCard("Enabled Mods", enabledCount.toString(), Modifier.weight(1f))
             }
         }
-        item {
-            ArchivePatchCard(
-                gameFolder = gameFolder,
-                storageAllowed = storageAllowed,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
     }
 }
 
