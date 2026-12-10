@@ -80,8 +80,8 @@ fun ArchivePatchCard(
         colors = CardDefaults.cardColors(containerColor = PanelColor),
         shape = RoundedCornerShape(20.dp)
     ) {
-        Column(Modifier.fillMaxWidth().then(Modifier), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.fillMaxWidth().then(Modifier).let { it }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("ARCHIVE PATCH TEST", color = NeonGreen, fontSize = 12.sp)
                 Text("Career → U2MODS", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text("Uji baca XDVDFS, ZDIR, dan patch arsip ZZDATA dari ISO Xbox.", color = MutedText, fontSize = 12.sp)
@@ -126,7 +126,7 @@ fun ArchivePatchCard(
                                     }
                                 }
                                 val patch = Nfsu2ArchiveModEngine(openIso, gameDir, workDir).patchFile(
-                                    "LANGUAGES\\\\ENGLISH.BIN",
+                                    "LANGUAGES\\ENGLISH.BIN",
                                     listOf(
                                         SameLengthArchivePatcher.Replacement(
                                             "Career".toByteArray(Charsets.US_ASCII),
