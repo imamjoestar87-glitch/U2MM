@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.im4m.u2mm.data.CarInstaller
 import com.im4m.u2mm.data.ModAnalysis
 import com.im4m.u2mm.data.ModAnalyzer
 import com.im4m.u2mm.data.ModController
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity() {
         // path tetap yang dibaca game
         val gameDir = File(Environment.getExternalStorageDirectory(), "Underground2")
         val installer = ModInstaller(gameDir)
+        val cars = CarInstaller(gameDir, listOf(Environment.getExternalStorageDirectory()))
         val controller = ModController(
             gameDir, library, repository::getMods, repository::setEnabled, repository::deleteMod
         )
@@ -170,6 +172,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val carPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    change {
+                        contentResolver.openInputStream(uri)?.use { zip ->
+                            cars.install(zip) { message = it }
+                        } ?: "ZIP tidak bisa dibuka."
+                    }
+                }
+            }
+
             val supported = remember(mods) {
                 mods.filter { installer.supports(File(library, it.directoryName)) }
                     .map { it.id }.toSet()
@@ -201,6 +215,20 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     supported = supported,
+                    onInstallCar = {
+                        if (!storageAllowed) {
+                            message = "Izinkan akses file dulu di tab Home."
+                        } else {
+                            carPicker.launch(arrayOf("application/zip", "application/x-zip-compressed"))
+                        }
+                    },
+                    onRemoveCar = {
+                        if (!storageAllowed) {
+                            message = "Izinkan akses file dulu di tab Home."
+                        } else {
+                            change { cars.remove { message = it } }
+                        }
+                    },
                     storageAllowed = storageAllowed,
                     onRequestStorage = ::requestStorageAccess
                 )
@@ -236,6 +264,8 @@ fun DashboardScreen(
     onToggleMod: (ModItem, Boolean) -> Unit,
     onDeleteMod: (ModItem) -> Unit,
     supported: Set<String>,
+    onInstallCar: () -> Unit,
+    onRemoveCar: () -> Unit,
     storageAllowed: Boolean,
     onRequestStorage: () -> Unit
 ) {
@@ -285,6 +315,8 @@ fun DashboardScreen(
                 onToggleMod,
                 onDeleteMod,
                 supported,
+                onInstallCar,
+                onRemoveCar,
                 Modifier.padding(padding)
             )
             2 -> PlaceholderScreen(
@@ -405,6 +437,8 @@ fun ModLibraryScreen(
     onToggleMod: (ModItem, Boolean) -> Unit,
     onDeleteMod: (ModItem) -> Unit,
     supported: Set<String>,
+    onInstallCar: () -> Unit,
+    onRemoveCar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -436,6 +470,38 @@ fun ModLibraryScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(if (importing) "Memproses..." else "Import ZIP Mod")
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = PanelColor),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("MOBIL (EKSPERIMEN)", color = NeonGreen, fontSize = 12.sp)
+                    Text("BMW M4 Razor menggantikan Civic", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(
+                        "Hanya untuk ZIP mod PC M4 Razor. Tekstur asli, nama, dan suara belum ikut.",
+                        color = MutedText,
+                        fontSize = 11.sp
+                    )
+                    Button(
+                        onClick = onInstallCar,
+                        enabled = !importing,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NeonGreen,
+                            contentColor = Color.Black
+                        )
+                    ) { Text("Pilih ZIP & Pasang") }
+                    OutlinedButton(
+                        onClick = onRemoveCar,
+                        enabled = !importing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Kembalikan Civic") }
+                }
             }
         }
 
