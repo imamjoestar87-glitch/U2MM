@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.u2mm.manager"
+    namespace = "com.im4m.u2mm"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.u2mm.manager"
+        applicationId = "com.im4m.u2mm"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
