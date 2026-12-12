@@ -18,103 +18,190 @@ public class Nv2aSwizzler {
         int width;
         int height;
         int mipmaps;
-        int format; // 0x12=P8, 0x15=ARGB8888, 0x31545844=DXT1, 0x33545844=DXT3, 0x35545844=DXT5
+        int format;
         String name;
+    }
+
+    private static class TpkBlock {
+        List<TexInfo> textures = new ArrayList<>();
+        int pixelDataStart = -1;
+        int pixelDataEnd = -1;
     }
 
     public static byte[] convertPcBinToXbox(byte[] pcData, LogCallback logger) {
         byte[] out = pcData.clone();
         ByteBuffer buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
 
-        logger.onLog("[SCAN] Memindai chunk TPK EA (Size: " + out.length + " bytes)...");
+        logger.onLog("[SCAN] Memindai seluruh file (" + out.length + " bytes)...");
 
-        List<TexInfo> textures = new ArrayList<>();
-        int pos = 0;
+        List<TpkBlock> tpkBlocks = new ArrayList<>();
+        scanChunksRecursive(out, buf, 0, out.length, tpkBlocks, logger);
 
-        // Scan seluruh file untuk mencari chunk Texture Header (0x33100002) & Data Payload (0x33200002)
-        int currentPixelDataStart = -1;
+        if (tpkBlocks.isEmpty()) {
+            logger.onLog("[ERR] Tidak ada chunk TPK ditemukan. Cek apakah file terkompresi JDLZ/HUFF!");
+            // Tampilkan 16 byte pertama dalam hex buat diagnosa kalau gagal
+            StringBuilder hex = new StringBuilder("[HEX HEADER] ");
+            for (int i = 0; i < Math.min(16, out.length); i++) {
+                hex.append(String.format("%02X ", out[i]));
+            }
+            logger.onLog(hex.toString());
+            return out;
+        }
 
-        while (pos + 8 <= out.length) {
+        logger.onLog("[INFO] Ditemukan " + tpkBlocks.size() + " grup TPK.");
+
+        int totalConverted = 0;
+        for (int bIdx = 0; bIdx < tpkBlocks.size(); bIdx++) {
+            TpkBlock block = tpkBlocks.get(bIdx);
+            if (block.textures.isEmpty() || block.pixelDataStart == -1) {
+                continue;
+            }
+
+            logger.onLog(String.format("--- Grup TPK #%d (%d tekstur, data @ 0x%X) ---",
+                    bIdx + 1, block.textures.size(), block.pixelDataStart));
+
+            for (TexInfo tex : block.textures) {
+                int absOffset = block.pixelDataStart + tex.dataOffset;
+                if (absOffset < 0 || absOffset + tex.dataSize > out.length || tex.width == 0 || tex.height == 0) {
+                    logger.onLog("[SKIP] " + tex.name + " (offset/dimensi luar batas)");
+                    continue;
+                }
+
+                swizzleTextureWithMipmaps(out, absOffset, tex.width, tex.height, Math.max(1, tex.mipmaps), tex.format);
+                totalConverted++;
+            }
+        }
+
+        logger.onLog("[DONE] Total " + totalConverted + " tekstur berhasil di-swizzle ke NV2A Xbox!");
+        return out;
+    }
+
+    private static void scanChunksRecursive(byte[] data, ByteBuffer buf, int start, int end,
+                                            List<TpkBlock> blocks, LogCallback logger) {
+        int pos = start;
+        TpkBlock activeBlock = null;
+
+        while (pos + 8 <= end) {
             int chunkId = buf.getInt(pos);
             int chunkSize = buf.getInt(pos + 4);
 
-            if (chunkSize < 0 || pos + 8 + chunkSize > out.length) {
+            // Lewati null padding / alignment bytes (0x00000000 atau 0x11111111)
+            if (chunkId == 0x00000000 || chunkId == 0x11111111) {
                 pos += 4;
                 continue;
             }
 
-            // 0x80030000 = TPK Container, 0xB3300000 = Texture Pack
-            if (chunkId == 0x80030000 || chunkId == 0xB3300000 || chunkId == 0x33100000 || chunkId == 0x33200000) {
-                // Container chunk: masuk ke dalamnya
-                pos += 8;
+            if (chunkSize < 0 || pos + 8 + chunkSize > end) {
+                pos += 4;
                 continue;
             }
 
-            // 0x33100002 = Texture Info Array (Setiap entri 124 bytes di NFSU2)
-            if (chunkId == 0x33100002) {
-                int entrySize = 124;
-                int count = chunkSize / entrySize;
-                logger.onLog("[TPK] Ditemukan " + count + " entri tekstur di offset 0x" + Integer.toHexString(pos));
+            int payloadStart = pos + 8;
+            int payloadEnd = payloadStart + chunkSize;
 
-                for (int i = 0; i < count; i++) {
-                    int entryOff = pos + 8 + (i * entrySize);
-                    TexInfo info = new TexInfo();
-                    info.headerOffset = entryOff;
+            // Di engine EA NFS, bit tertinggi (0x80000000) menandakan Container Chunk
+            boolean isContainer = (chunkId & 0x80000000) != 0;
 
-                    // Baca nama tekstur (biasanya di akhir struct 124-byte, offset +96 panjang 24 byte)
-                    byte[] nameBytes = new byte[24];
-                    System.arraycopy(out, entryOff + 96, nameBytes, 0, 24);
-                    info.name = new String(nameBytes).trim().replaceAll("[^a-zA-Z0-9_\\-]", "");
-
-                    info.dataOffset = buf.getInt(entryOff + 32);
-                    info.dataSize = buf.getInt(entryOff + 40);
-                    info.width = Short.toUnsignedInt(buf.getShort(entryOff + 48));
-                    info.height = Short.toUnsignedInt(buf.getShort(entryOff + 50));
-                    info.mipmaps = Byte.toUnsignedInt(out[entryOff + 54]);
-                    info.format = buf.getInt(entryOff + 60);
-
-                    // Flag Xbox Swizzle bit di offset +56 (bit 0x01 / platform flag)
-                    byte flags = out[entryOff + 56];
-                    out[entryOff + 56] = (byte) (flags | 0x01);
-
-                    textures.add(info);
+            if (chunkId == 0xB3300000 || chunkId == 0x80030000) {
+                // Kontainer TPK baru dimulai
+                TpkBlock newBlock = new TpkBlock();
+                blocks.add(newBlock);
+                scanTpkSubChunks(data, buf, payloadStart, payloadEnd, newBlock, logger);
+            } else if (isContainer) {
+                // Kontainer umum lainnya: selami isinya secara rekursif
+                scanChunksRecursive(data, buf, payloadStart, payloadEnd, blocks, logger);
+            } else if (chunkId == 0x33100002 || chunkId == 0x33200002) {
+                // Jika ketemu sub-chunk TPK langsung tanpa wrapper B3300000
+                if (activeBlock == null) {
+                    activeBlock = new TpkBlock();
+                    blocks.add(activeBlock);
+                }
+                parseTpkLeafChunk(data, buf, chunkId, payloadStart, payloadEnd, activeBlock, logger);
+                if (activeBlock.pixelDataStart != -1 && !activeBlock.textures.isEmpty()) {
+                    activeBlock = null; // Reset untuk grup TPK berikutnya
                 }
             }
 
-            // 0x33200002 = Raw Texture Data Payload (biasanya diawali padding 128-byte alignment)
-            if (chunkId == 0x33200002) {
-                // Cari awal data setelah alignment padding (0x00 / 0x11)
-                int dataStart = pos + 8;
-                while (dataStart < pos + 8 + chunkSize && (dataStart % 128 != 0)) {
-                    dataStart++;
-                }
-                currentPixelDataStart = dataStart;
-                logger.onLog("[DATA] Blok pixel ditemukan di offset 0x" + Integer.toHexString(currentPixelDataStart));
-            }
-
-            pos += 8 + chunkSize;
+            pos = payloadEnd;
         }
+    }
 
-        if (textures.isEmpty() || currentPixelDataStart == -1) {
-            logger.onLog("[WARN] Struktur TPK standar tidak ditemukan atau file sudah ter-swizzle.");
-            return out;
-        }
+    private static void scanTpkSubChunks(byte[] data, ByteBuffer buf, int start, int end,
+                                         TpkBlock block, LogCallback logger) {
+        int pos = start;
+        while (pos + 8 <= end) {
+            int chunkId = buf.getInt(pos);
+            int chunkSize = buf.getInt(pos + 4);
 
-        int convertedCount = 0;
-        for (TexInfo tex : textures) {
-            int absOffset = currentPixelDataStart + tex.dataOffset;
-            if (absOffset + tex.dataSize > out.length || tex.width == 0 || tex.height == 0) {
-                logger.onLog("[SKIP] " + tex.name + " (offset/dimensi tidak valid)");
+            if (chunkId == 0x00000000 || chunkId == 0x11111111) {
+                pos += 4;
                 continue;
             }
 
-            logger.onLog(String.format("[SWIZZLE] %s (%dx%d) fmt=0x%X...", tex.name, tex.width, tex.height, tex.format));
-            swizzleTextureWithMipmaps(out, absOffset, tex.width, tex.height, Math.max(1, tex.mipmaps), tex.format);
-            convertedCount++;
-        }
+            if (chunkSize < 0 || pos + 8 + chunkSize > end) {
+                pos += 4;
+                continue;
+            }
 
-        logger.onLog("[DONE] Berhasil mengonversi " + convertedCount + " tekstur ke format NV2A Xbox!");
-        return out;
+            int payloadStart = pos + 8;
+            int payloadEnd = payloadStart + chunkSize;
+
+            if ((chunkId & 0x80000000) != 0) {
+                scanTpkSubChunks(data, buf, payloadStart, payloadEnd, block, logger);
+            } else {
+                parseTpkLeafChunk(data, buf, chunkId, payloadStart, payloadEnd, block, logger);
+            }
+
+            pos = payloadEnd;
+        }
+    }
+
+    private static void parseTpkLeafChunk(byte[] data, ByteBuffer buf, int chunkId,
+                                          int payloadStart, int payloadEnd, TpkBlock block, LogCallback logger) {
+        int chunkSize = payloadEnd - payloadStart;
+
+        // 0x33100002 = Array Texture Info (124 bytes per entri di NFSU2)
+        if (chunkId == 0x33100002) {
+            int entrySize = 124;
+            int count = chunkSize / entrySize;
+            for (int i = 0; i < count; i++) {
+                int entryOff = payloadStart + (i * entrySize);
+                if (entryOff + entrySize > payloadEnd) break;
+
+                TexInfo info = new TexInfo();
+                info.headerOffset = entryOff;
+
+                byte[] nameBytes = new byte[24];
+                System.arraycopy(data, entryOff + 96, nameBytes, 0, 24);
+                info.name = new String(nameBytes).trim().replaceAll("[^a-zA-Z0-9_\\-]", "");
+
+                info.dataOffset = buf.getInt(entryOff + 32);
+                info.dataSize = buf.getInt(entryOff + 40);
+                info.width = Short.toUnsignedInt(buf.getShort(entryOff + 48));
+                info.height = Short.toUnsignedInt(buf.getShort(entryOff + 50));
+                info.mipmaps = Byte.toUnsignedInt(data[entryOff + 54]);
+                info.format = buf.getInt(entryOff + 60);
+
+                // Set flag swizzle Xbox
+                data[entryOff + 56] = (byte) (data[entryOff + 56] | 0x01);
+                block.textures.add(info);
+            }
+        }
+        // 0x33200002 = Raw Pixel Data Payload
+        else if (chunkId == 0x33200002) {
+            // Cari awal data pixel setelah padding alignment (0x11111111 / 0x00000000)
+            int dataStart = payloadStart;
+            while (dataStart + 4 <= payloadEnd) {
+                int marker = buf.getInt(dataStart);
+                if (marker == 0x11111111 || marker == 0x00000000) {
+                    dataStart += 4;
+                } else {
+                    break;
+                }
+            }
+            block.pixelDataStart = dataStart;
+            block.pixelDataEnd = payloadEnd;
+        }
     }
 
     private static void swizzleTextureWithMipmaps(byte[] data, int offset, int width, int height, int mipCount, int format) {
@@ -130,16 +217,13 @@ public class Nv2aSwizzler {
             System.arraycopy(data, curOffset, linearMip, 0, mipBytes);
 
             byte[] swizzledMip;
-            if (format == 0x31545844) { // DXT1 (8 bytes per 4x4 block)
+            if (format == 0x31545844) { // DXT1
                 swizzledMip = swizzleBlockCompressed(linearMip, Math.max(1, w / 4), Math.max(1, h / 4), 8);
-            } else if (format == 0x33545844 || format == 0x35545844) { // DXT3 / DXT5 (16 bytes per 4x4 block)
+            } else if (format == 0x33545844 || format == 0x35545844) { // DXT3 / DXT5
                 swizzledMip = swizzleBlockCompressed(linearMip, Math.max(1, w / 4), Math.max(1, h / 4), 16);
-            } else if (format == 0x15 || format == 0x00000015) { // ARGB8888 (4 bytes/pixel)
-                swizzledMip = swizzleLinearPixels(linearMip, w, h, 4);
-            } else if (format == 0x12 || format == 0x00000012) { // P8 Paletted (1 byte/pixel)
+            } else if (format == 0x12 || format == 0x00000012) { // P8
                 swizzledMip = swizzleLinearPixels(linearMip, w, h, 1);
-            } else {
-                // Fallback 4 bpp
+            } else { // ARGB8888 (0x15)
                 swizzledMip = swizzleLinearPixels(linearMip, w, h, 4);
             }
 
@@ -152,17 +236,16 @@ public class Nv2aSwizzler {
     }
 
     private static int calcMipSize(int w, int h, int format) {
-        if (format == 0x31545844) { // DXT1
+        if (format == 0x31545844) {
             return Math.max(1, w / 4) * Math.max(1, h / 4) * 8;
-        } else if (format == 0x33545844 || format == 0x35545844) { // DXT3 / DXT5
+        } else if (format == 0x33545844 || format == 0x35545844) {
             return Math.max(1, w / 4) * Math.max(1, h / 4) * 16;
-        } else if (format == 0x12 || format == 0x00000012) { // P8
+        } else if (format == 0x12 || format == 0x00000012) {
             return w * h;
         }
-        return w * h * 4; // ARGB8888 default
+        return w * h * 4;
     }
 
-    // Morton Z-Order Swizzle untuk DXT (berbasis blok 4x4)
     private static byte[] swizzleBlockCompressed(byte[] src, int bw, int bh, int bytesPerBlock) {
         byte[] dst = new byte[src.length];
         for (int y = 0; y < bh; y++) {
@@ -177,7 +260,6 @@ public class Nv2aSwizzler {
         return dst;
     }
 
-    // Morton Z-Order Swizzle untuk uncompressed pixel (ARGB8888 / P8)
     private static byte[] swizzleLinearPixels(byte[] src, int w, int h, int bpp) {
         byte[] dst = new byte[src.length];
         for (int y = 0; y < h; y++) {
@@ -192,7 +274,6 @@ public class Nv2aSwizzler {
         return dst;
     }
 
-    // Menghitung indeks Morton Z-Order NV2A (mendukung dimensi non-square power-of-two seperti 512x256)
     private static int morton2D(int x, int y, int width, int height) {
         int idx = 0;
         int bit = 1;
@@ -213,4 +294,4 @@ public class Nv2aSwizzler {
         }
         return idx;
     }
-}
+    }
